@@ -1,0 +1,67 @@
+name: Build & Release Plugin
+
+on:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+
+      # package-lock.json 的 resolved 指向 registry.npmmirror.com。
+      # 若 CI 环境访问该镜像失败，将下面一行改为：
+      #   npm install --registry=https://registry.npmjs.org
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Build plugin
+        run: npm run build
+
+      - name: Locate artifact
+        id: artifact
+        run: |
+          set -euo pipefail
+          ZIP=$(find dist -maxdepth 1 -name '*.jsplugin.zip' | head -n 1)
+          if [ -z "$ZIP" ]; then
+            echo "::error::构建产物 *.jsplugin.zip 未找到"
+            exit 1
+          fi
+          echo "path=$ZIP" >> "$GITHUB_OUTPUT"
+          echo "构建产物: $ZIP"
+
+      - name: Read plugin version
+        id: version
+        run: |
+          VERSION=$(node -p "require('./plugin.json').version")
+          echo "version=$VERSION" >> "$GITHUB_OUTPUT"
+          echo "插件版本: $VERSION"
+
+      - name: Publish to Releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ZIP: ${{ steps.artifact.outputs.path }}
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          TAG="v${VERSION}"
+          NOTES="自动构建：$(date -u +'%Y-%m-%d %H:%M:%S UTC') | commit ${GITHUB_SHA::7}"
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            echo "Release $TAG 已存在，更新附件"
+            gh release upload "$TAG" "$ZIP" --clobber
+            gh release edit "$TAG" --title "$TAG" --notes "$NOTES"
+          else
+            echo "创建新 Release $TAG"
+            gh release create "$TAG" "$ZIP" --title "$TAG" --notes "$NOTES"
+          fi
