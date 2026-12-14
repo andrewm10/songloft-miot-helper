@@ -1,0 +1,316 @@
+diff --git a/src/lxmusic.ts b/src/lxmusic.ts
+index 8f8d4c1..237a506 100644
+--- a/src/lxmusic.ts
++++ b/src/lxmusic.ts
+@@ -21,8 +21,19 @@ function parsePlayCount(str: string): number {
+     return isNaN(num) ? 0 : num;
+ }
+ 
++/** 归一化平台列表：兼容旧版单值字符串与新版数组，去空去重（保留配置顺序） */
++function normalizeLxPlatforms(input: string | string[] | undefined | null): string[] {
++    const arr: string[] = Array.isArray(input)
++        ? input.map(v => String(v == null ? '' : v).trim())
++        : (typeof input === 'string' ? input.split(/[,，\s]+/) : []);
++    const out: string[] = [];
++    for (const p of arr) { if (p && out.indexOf(p) === -1) out.push(p); }
++    return out;
++}
++
+ // 👇 修改 1：改变了函数的返回值类型，增加 collectionName
+-export async function searchLxMusicSongs(cmdType: string, platform: string, keyword: string, strategy: string, targetQuality: string, logFn: (msg: string) => void): Promise<{songs: any[], collectionName: string} | null> {
++/** 单平台检索：保留 search / play / singer / rank / album 全流程 */
++async function searchLxMusicOnPlatform(cmdType: string, platform: string, keyword: string, strategy: string, targetQuality: string, logFn: (msg: string) => void): Promise<{songs: any[], collectionName: string} | null> {
+     const hostUrl = await songloft.plugin.getHostUrl();
+     const token = await songloft.plugin.getToken();
+     const headers = { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' };
+@@ -44,7 +55,7 @@ export async function searchLxMusicSongs(cmdType: string, platform: string, keyw
+             const data = await res.json();
+             const list = data?.data?.list || [];
+ 
+-            if (list.length === 0) { logFn(`⚠️ 未搜到关于 "${keyword}" 的歌曲，已熔断`); return []; }
++            if (list.length === 0) { logFn(`⚠️ 未搜到关于 "${keyword}" 的歌曲，已熔断`); return { songs: [], collectionName: "" }; }
+ 
+             lxSongsToImport = list.map((song: any) => {
+                 song.quality = resolveQuality(song.types, targetQuality);
+@@ -61,7 +72,7 @@ export async function searchLxMusicSongs(cmdType: string, platform: string, keyw
+             const data = await res.json();
+             const list = data?.data?.list || [];
+ 
+-            if (list.length === 0) { logFn(`⚠️ 未搜到关于 "${keyword}" 的歌单，已熔断`); return []; }
++            if (list.length === 0) { logFn(`⚠️ 未搜到关于 "${keyword}" 的歌单，已熔断`); return { songs: [], collectionName: "" }; }
+ 
+             logFn(`💡 搜到 ${list.length} 个相关歌单，使用 [${cnStrategy}] 策略进行决选...`);
+             let selectedPlaylist = list[0];
+@@ -86,7 +97,7 @@ export async function searchLxMusicSongs(cmdType: string, platform: string, keyw
+             const detailData = await detailRes.json();
+             const songs = detailData?.data?.list || [];
+ 
+-            if (songs.length === 0) { logFn(`⚠️ 该歌单为空`); return []; }
++            if (songs.length === 0) { logFn(`⚠️ 该歌单为空`); return { songs: [], collectionName: "" }; }
+ 
+             lxSongsToImport = songs.map((song: any) => {
+                 song.quality = resolveQuality(song.types, targetQuality);
+@@ -127,7 +138,7 @@ export async function searchLxMusicSongs(cmdType: string, platform: string, keyw
+                 raw = (data?.data?.list || []).slice(0, 20);
+             }
+ 
+-            if (raw.length === 0) { logFn(`⚠️ 未搜到歌手 "${keyword}" 的任何歌曲，已熔断`); return []; }
++            if (raw.length === 0) { logFn(`⚠️ 未搜到歌手 "${keyword}" 的任何歌曲，已熔断`); return { songs: [], collectionName: "" }; }
+ 
+             lxSongsToImport = raw.map((s: any) => { s.quality = resolveQuality(s.types, targetQuality); return s; });
+             logFn(`🎯 成功检索到歌手 [${keyword}] 的 ${lxSongsToImport.length} 首歌曲`);
+@@ -154,7 +165,7 @@ export async function searchLxMusicSongs(cmdType: string, platform: string, keyw
+             } catch(e) {}
+         }
+ 
+-        if (!board) { logFn(`⚠️ 未在任何平台匹配到排行榜 "${kw}"`); return []; }
++        if (!board) { logFn(`⚠️ 未在任何平台匹配到排行榜 "${kw}"`); return { songs: [], collectionName: "" }; }
+ 
+         logFn(`🎯 命中排行榜: [${platMap[usedPlat]||usedPlat}] ${board.name}，正在拉取歌曲...`);
+ 
+@@ -214,7 +225,7 @@ export async function searchLxMusicSongs(cmdType: string, platform: string, keyw
+                 const sdata = await sres.json();
+                 raw = (sdata?.data?.list || []).slice(0, 20);
+ 
+-                if (raw.length === 0) { logFn(`⚠️ 未搜到相关结果，已熔断`); return []; }
++                if (raw.length === 0) { logFn(`⚠️ 未搜到相关结果，已熔断`); return { songs: [], collectionName: "" }; }
+ 
+                 // 开始执行本地智能清洗
+                 const albumCounts: Record<string, number> = {};
+@@ -248,4 +259,78 @@ export async function searchLxMusicSongs(cmdType: string, platform: string, keyw
+ 
+     // 👇 修改 6：把提取到的 collectionName 和歌曲列表捆绑在一起，打包返回！
+     return { songs: lxSongsToImport, collectionName };
++}
++
++// ==========================================
++// 🌟 多平台聚合入口：LXMusic 默认搜索平台可多选
++// 适配方式：逐个平台构造 source_id 请求参数/URL，结果按 (平台 + ID + 歌名 + 歌手) 去重合并
++// ==========================================
++export async function searchLxMusicSongs(
++    cmdType: string,
++    platforms: string | string[],
++    keyword: string,
++    strategy: string,
++    targetQuality: string,
++    logFn: (msg: string) => void
++): Promise<{ songs: any[], collectionName: string } | null> {
++    const platMap: Record<string, string> = { wy: '网易云', tx: 'QQ音乐', kg: '酷狗', kw: '酷我', mg: '咪咕' };
++    const platList = normalizeLxPlatforms(platforms);
++
++    if (platList.length === 0) {
++        logFn('⚠️ 未配置任何 LXMusic 搜索平台，已熔断');
++        return null;
++    }
++
++    // 单平台：保持原有行为不变（日志格式、collectionName 均不额外加工）
++    if (platList.length === 1) {
++        return searchLxMusicOnPlatform(cmdType, platList[0], keyword, strategy, targetQuality, logFn);
++    }
++
++    logFn(`🔀 多平台检索启动，共 ${platList.length} 个平台: ${platList.map(p => platMap[p] || p).join('、')}`);
++
++    const allSongs: any[] = [];
++    const collectionNames: string[] = [];
++
++    // 🌟 搜索 URL 适配：每个平台单独发起请求（source_id 为单值，符合 LXMusic 插件 API 约定）
++    for (const plat of platList) {
++        try {
++            const res = await searchLxMusicOnPlatform(cmdType, plat, keyword, strategy, targetQuality, logFn);
++            if (!res || !Array.isArray(res.songs)) continue;
++            if (res.songs.length > 0) {
++                logFn(`📦 [${platMap[plat] || plat}] 贡献 ${res.songs.length} 首歌曲`);
++                allSongs.push(...res.songs);
++            }
++            if (res.collectionName) {
++                collectionNames.push(`${platMap[plat] || plat}·${res.collectionName}`);
++            }
++        } catch (e) {
++            logFn(`⚠️ [${platMap[plat] || plat}] 检索失败，继续下一个平台: ${e}`);
++        }
++    }
++
++    if (allSongs.length === 0) {
++        logFn('⚠️ 所有平台均未检索到结果，已熔断');
++        return null;
++    }
++
++    // 跨平台去重：按用户配置顺序保留首次命中（配置靠前的平台优先）
++    const seen: Record<string, boolean> = {};
++    const mergedSongs = allSongs.filter(song => {
++        const key = [
++            song.source_id || song.source || song.platform || '',
++            song.id || song.vid || '',
++            song.name || song.songName || '',
++            song.singer || song.artist || ''
++        ].join('|');
++        if (seen[key]) return false;
++        seen[key] = true;
++        return true;
++    });
++
++    if (mergedSongs.length < allSongs.length) {
++        logFn(`🧹 跨平台去重: ${allSongs.length} → ${mergedSongs.length} 首`);
++    }
++    logFn(`🎉 多平台合并完成，共 ${mergedSongs.length} 首歌曲`);
++
++    return { songs: mergedSongs, collectionName: collectionNames.join(' / ') };
+ }
+\ No newline at end of file
+diff --git a/src/main.ts b/src/main.ts
+index 71d8cd6..b779d8a 100644
+--- a/src/main.ts
++++ b/src/main.ts
+@@ -1116,34 +1116,47 @@ async function handleVoiceCommand(cmdType: string, engine: string, nodeName: str
+ 
+     // === LXMusic 处理分支 ===
+     if (engine === 'lxmusic') {
+-        let actualPlatform = nodeName;
++        // 🌟 默认搜索平台支持多选：统一以数组传递；语音显式指定平台时仍保持单平台
++        let actualPlatforms: string[] = [nodeName];
+         let actualQuality = quality || '320k';
+         let actualStrategy = strategy || 'first';
+ 
+         if (parsedPlatform) {
+-            actualPlatform = parsedPlatform;
+-            pushDebugLog(`🎯 语音平台词命中: [${PLAT_MAP[actualPlatform] || actualPlatform}]，覆盖节点配置`);
++            actualPlatforms = [parsedPlatform];
++            pushDebugLog(`🎯 语音平台词命中: [${PLAT_MAP[parsedPlatform] || parsedPlatform}]，覆盖默认平台列表`);
+         } else if (nodeName === 'default') {
+             try {
+                 const cfgRaw = await songloft.storage.get('lxmusic_config');
+                 const cfg = typeof cfgRaw === 'string' ? JSON.parse(cfgRaw) : (cfgRaw || {});
+                 const settings = cfg.settings || {};
+ 
+-                actualPlatform = String(settings.default_platform || 'wy');
++                // 优先读新版 default_platforms(数组)，兼容旧版 default_platform(单值)
++                const saved = settings.default_platforms;
++                if (Array.isArray(saved) && saved.length > 0) {
++                    actualPlatforms = saved.map((p: any) => String(p).trim()).filter(Boolean);
++                } else if (typeof saved === 'string' && saved.trim()) {
++                    actualPlatforms = [saved.trim()];
++                } else if (settings.default_platform) {
++                    actualPlatforms = [String(settings.default_platform)];
++                } else {
++                    actualPlatforms = ['wy'];
++                }
++                if (actualPlatforms.length === 0) actualPlatforms = ['wy'];
+                 actualQuality = String(settings.default_quality || '320k');
+                 actualStrategy = String(settings.default_strategy || 'first');
+             } catch (e) {
+-                actualPlatform = 'wy';
++                actualPlatforms = ['wy'];
+                 actualQuality = '320k';
+                 actualStrategy = 'first';
+             }
+ 
+             const stratMap: Record<string, string> = { first: '默认首个', random: '随机抽取', play_count: '热度优先', total: '数量优先' };
+-            pushDebugLog(`⚙️ 触发全局默认策略: 平台[${PLAT_MAP[actualPlatform] || actualPlatform}], 音质[${actualQuality}], 策略[${stratMap[actualStrategy] || actualStrategy}]`);
++            const platDesc = actualPlatforms.map(p => PLAT_MAP[p] || p).join('、');
++            pushDebugLog(`⚙️ 触发全局默认策略: 平台[${platDesc}]${actualPlatforms.length > 1 ? ' (多选合并)' : ''}, 音质[${actualQuality}], 策略[${stratMap[actualStrategy] || actualStrategy}]`);
+         }
+ 
+         try {
+-            const searchRes = await searchLxMusicSongs(cmdType, actualPlatform, rawKeyword, actualStrategy, actualQuality, pushDebugLog);
++            const searchRes = await searchLxMusicSongs(cmdType, actualPlatforms, rawKeyword, actualStrategy, actualQuality, pushDebugLog);
+ 
+             if (searchRes === null || searchRes.songs.length === 0) {
+                 await playFailedSound(accountId, deviceId);
+diff --git a/static/index.html b/static/index.html
+index 78439e4..9ed6173 100644
+--- a/static/index.html
++++ b/static/index.html
+@@ -1018,11 +1018,20 @@
+         <div class="card-title" style="margin-bottom: 12px;">🌟 全局默认配置偏好</div>
+         <p class="desc" style="margin-bottom: 16px;">配置的参数将作为上方“默认配置”口令触发时的执行策略。</p>
+         <div style="display: flex; gap: 12px; flex-wrap: wrap;">
+-          <div class="mh-field" style="flex: 1; min-width: 150px;">
+-            <label>默认搜索平台</label>
+-            <select id="lx-def-platform" class="mh-select">
+-              <option value="wy">网易云音乐 (wy)</option><option value="tx">QQ音乐 (tx)</option><option value="kg">酷狗音乐 (kg)</option><option value="kw">酷我音乐 (kw)</option><option value="mg">咪咕音乐 (mg)</option>
+-            </select>
++          <div class="mh-field" style="flex: 1; min-width: 260px;">
++            <label>默认搜索平台（可多选）</label>
++            <div id="lx-def-platforms" style="display: flex; flex-wrap: wrap; gap: 8px 14px; padding: 6px 0;">
++              <label style="display:inline-flex; align-items:center; gap:4px; font-size:13px; cursor:pointer;"><input type="checkbox" data-platform="wy"> 网易云(wy)</label>
++              <label style="display:inline-flex; align-items:center; gap:4px; font-size:13px; cursor:pointer;"><input type="checkbox" data-platform="tx"> QQ音乐(tx)</label>
++              <label style="display:inline-flex; align-items:center; gap:4px; font-size:13px; cursor:pointer;"><input type="checkbox" data-platform="kg"> 酷狗(kg)</label>
++              <label style="display:inline-flex; align-items:center; gap:4px; font-size:13px; cursor:pointer;"><input type="checkbox" data-platform="kw"> 酷我(kw)</label>
++              <label style="display:inline-flex; align-items:center; gap:4px; font-size:13px; cursor:pointer;"><input type="checkbox" data-platform="mg"> 咪咕(mg)</label>
++            </div>
++            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
++              <button type="button" id="lx-def-platforms-all" class="mh-btn" style="height:24px; padding:0 8px; font-size:12px;">全选</button>
++              <button type="button" id="lx-def-platforms-none" class="mh-btn" style="height:24px; padding:0 8px; font-size:12px;">清空</button>
++              <span class="desc" style="font-size:12px;">多选时依次检索各平台并合并结果；未选时运行时回退至网易云</span>
++            </div>
+           </div>
+           <div class="mh-field" style="flex: 1; min-width: 150px;">
+             <label>默认最高音质</label>
+diff --git a/static/lxmusic.js b/static/lxmusic.js
+index 3c94471..6ec60bd 100644
+--- a/static/lxmusic.js
++++ b/static/lxmusic.js
+@@ -230,35 +230,57 @@
+       await apiPost('/store', { key: 'lxmusic_config', value: JSON.stringify(cfg) });
+   }
+ 
++  // 🌟 兼容旧版单平台配置(default_platform) 与新版多选配置(default_platforms)
++  function readLxDefaultPlatforms(settings) {
++      const vals = settings.default_platforms;
++      if (Array.isArray(vals)) return vals.map(v => String(v).trim()).filter(Boolean);
++      if (typeof vals === 'string' && vals.trim()) return [vals.trim()];
++      if (settings.default_platform) return [String(settings.default_platform)];
++      return ['wy'];
++  }
++
+   async function initGlobalPreferences() {
+-      const pPlatform = document.getElementById('lx-def-platform');
++      const pPlatforms = document.getElementById('lx-def-platforms');
+       const pQuality = document.getElementById('lx-def-quality');
+       const pStrategy = document.getElementById('lx-def-strategy');
+-      if (!pPlatform || !pQuality || !pStrategy) return;
++      if (!pPlatforms || !pQuality || !pStrategy) return;
++
++      const boxes = Array.from(pPlatforms.querySelectorAll('input[data-platform]'));
++      const selectedPlatforms = () => boxes.filter(el => el.checked).map(el => el.dataset.platform);
+ 
+       // 1. 初始化时拉取一次聚合配置并渲染
+       const cfg = await getLxMusicConfig();
+       if (!cfg.settings) cfg.settings = {};
+ 
+-      pPlatform.value = cfg.settings.default_platform || 'wy';
++      const saved = readLxDefaultPlatforms(cfg.settings);
++      boxes.forEach(el => { el.checked = saved.includes(el.dataset.platform); });
+       pQuality.value = cfg.settings.default_quality || '320k';
+       pStrategy.value = cfg.settings.default_strategy || 'first';
+ 
+-      // 2. 任何下拉框改动，都更新聚合配置并保存
++      // 2. 任何选项改动，都更新聚合配置并保存
+       const updateAndSave = async () => {
+           const currentCfg = await getLxMusicConfig();
+           if (!currentCfg.settings) currentCfg.settings = {};
+ 
+-          currentCfg.settings.default_platform = pPlatform.value;
++          const platforms = selectedPlatforms();
++          currentCfg.settings.default_platforms = platforms;
++          // 同步旧字段，便于旧版本/其他消费者继续读取首个平台
++          currentCfg.settings.default_platform = platforms[0] || 'wy';
+           currentCfg.settings.default_quality = pQuality.value;
+           currentCfg.settings.default_strategy = pStrategy.value;
+ 
+           await saveLxMusicConfig(currentCfg);
++          console.log('[LXMusic] 默认搜索平台已保存:', platforms.length ? platforms.join(', ') : '（未选，运行时回退 wy）');
+       };
+ 
+-      pPlatform.addEventListener('change', updateAndSave);
++      boxes.forEach(el => el.addEventListener('change', updateAndSave));
+       pQuality.addEventListener('change', updateAndSave);
+       pStrategy.addEventListener('change', updateAndSave);
++
++      const allBtn = document.getElementById('lx-def-platforms-all');
++      const noneBtn = document.getElementById('lx-def-platforms-none');
++      if (allBtn) allBtn.addEventListener('click', async () => { boxes.forEach(el => { el.checked = true; }); await updateAndSave(); });
++      if (noneBtn) noneBtn.addEventListener('click', async () => { boxes.forEach(el => { el.checked = false; }); await updateAndSave(); });
+   }
+ 
+   // ==========================================
