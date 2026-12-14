@@ -1018,11 +1018,20 @@
         <div class="card-title" style="margin-bottom: 12px;">🌟 全局默认配置偏好</div>
         <p class="desc" style="margin-bottom: 16px;">配置的参数将作为上方“默认配置”口令触发时的执行策略。</p>
         <div style="display: flex; gap: 12px; flex-wrap: wrap;">
-          <div class="mh-field" style="flex: 1; min-width: 150px;">
-            <label>默认搜索平台</label>
-            <select id="lx-def-platform" class="mh-select">
-              <option value="wy">网易云音乐 (wy)</option><option value="tx">QQ音乐 (tx)</option><option value="kg">酷狗音乐 (kg)</option><option value="kw">酷我音乐 (kw)</option><option value="mg">咪咕音乐 (mg)</option>
-            </select>
+          <div class="mh-field" style="flex: 1; min-width: 260px;">
+            <label>默认搜索平台（可多选）</label>
+            <div id="lx-def-platforms" style="display: flex; flex-wrap: wrap; gap: 8px 14px; padding: 6px 0;">
+              <label style="display:inline-flex; align-items:center; gap:4px; font-size:13px; cursor:pointer;"><input type="checkbox" data-platform="wy"> 网易云(wy)</label>
+              <label style="display:inline-flex; align-items:center; gap:4px; font-size:13px; cursor:pointer;"><input type="checkbox" data-platform="tx"> QQ音乐(tx)</label>
+              <label style="display:inline-flex; align-items:center; gap:4px; font-size:13px; cursor:pointer;"><input type="checkbox" data-platform="kg"> 酷狗(kg)</label>
+              <label style="display:inline-flex; align-items:center; gap:4px; font-size:13px; cursor:pointer;"><input type="checkbox" data-platform="kw"> 酷我(kw)</label>
+              <label style="display:inline-flex; align-items:center; gap:4px; font-size:13px; cursor:pointer;"><input type="checkbox" data-platform="mg"> 咪咕(mg)</label>
+            </div>
+            <div style="display:flex; gap:10px; align-items:center; flex-wrap:wrap;">
+              <button type="button" id="lx-def-platforms-all" class="mh-btn" style="height:24px; padding:0 8px; font-size:12px;">全选</button>
+              <button type="button" id="lx-def-platforms-none" class="mh-btn" style="height:24px; padding:0 8px; font-size:12px;">清空</button>
+              <span class="desc" style="font-size:12px;">多选时依次检索各平台并合并结果；未选时运行时回退至网易云</span>
+            </div>
           </div>
           <div class="mh-field" style="flex: 1; min-width: 150px;">
             <label>默认最高音质</label>

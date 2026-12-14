@@ -21,8 +21,19 @@ function parsePlayCount(str: string): number {
     return isNaN(num) ? 0 : num;
 }
 
+/** 归一化平台列表：兼容旧版单值字符串与新版数组，去空去重（保留配置顺序） */
+function normalizeLxPlatforms(input: string | string[] | undefined | null): string[] {
+    const arr: string[] = Array.isArray(input)
+        ? input.map(v => String(v == null ? '' : v).trim())
+        : (typeof input === 'string' ? input.split(/[,，\s]+/) : []);
+    const out: string[] = [];
+    for (const p of arr) { if (p && out.indexOf(p) === -1) out.push(p); }
+    return out;
+}
+
 // 👇 修改 1：改变了函数的返回值类型，增加 collectionName
-export async function searchLxMusicSongs(cmdType: string, platform: string, keyword: string, strategy: string, targetQuality: string, logFn: (msg: string) => void): Promise<{songs: any[], collectionName: string} | null> {
+/** 单平台检索：保留 search / play / singer / rank / album 全流程 */
+async function searchLxMusicOnPlatform(cmdType: string, platform: string, keyword: string, strategy: string, targetQuality: string, logFn: (msg: string) => void): Promise<{songs: any[], collectionName: string} | null> {
     const hostUrl = await songloft.plugin.getHostUrl();
     const token = await songloft.plugin.getToken();
     const headers = { 'Authorization': `Bearer ${token}`, 'Content-Type': 'application/json' };
@@ -44,7 +55,7 @@ export async function searchLxMusicSongs(cmdType: string, platform: string, keyw
             const data = await res.json();
             const list = data?.data?.list || [];
 
-            if (list.length === 0) { logFn(`⚠️ 未搜到关于 "${keyword}" 的歌曲，已熔断`); return []; }
+            if (list.length === 0) { logFn(`⚠️ 未搜到关于 "${keyword}" 的歌曲，已熔断`); return { songs: [], collectionName: "" }; }
 
             lxSongsToImport = list.map((song: any) => {
                 song.quality = resolveQuality(song.types, targetQuality);
@@ -61,7 +72,7 @@ export async function searchLxMusicSongs(cmdType: string, platform: string, keyw
             const data = await res.json();
             const list = data?.data?.list || [];
 
-            if (list.length === 0) { logFn(`⚠️ 未搜到关于 "${keyword}" 的歌单，已熔断`); return []; }
+            if (list.length === 0) { logFn(`⚠️ 未搜到关于 "${keyword}" 的歌单，已熔断`); return { songs: [], collectionName: "" }; }
 
             logFn(`💡 搜到 ${list.length} 个相关歌单，使用 [${cnStrategy}] 策略进行决选...`);
             let selectedPlaylist = list[0];
@@ -86,7 +97,7 @@ export async function searchLxMusicSongs(cmdType: string, platform: string, keyw
             const detailData = await detailRes.json();
             const songs = detailData?.data?.list || [];
 
-            if (songs.length === 0) { logFn(`⚠️ 该歌单为空`); return []; }
+            if (songs.length === 0) { logFn(`⚠️ 该歌单为空`); return { songs: [], collectionName: "" }; }
 
             lxSongsToImport = songs.map((song: any) => {
                 song.quality = resolveQuality(song.types, targetQuality);
@@ -127,7 +138,7 @@ export async function searchLxMusicSongs(cmdType: string, platform: string, keyw
                 raw = (data?.data?.list || []).slice(0, 20);
             }
 
-            if (raw.length === 0) { logFn(`⚠️ 未搜到歌手 "${keyword}" 的任何歌曲，已熔断`); return []; }
+            if (raw.length === 0) { logFn(`⚠️ 未搜到歌手 "${keyword}" 的任何歌曲，已熔断`); return { songs: [], collectionName: "" }; }
 
             lxSongsToImport = raw.map((s: any) => { s.quality = resolveQuality(s.types, targetQuality); return s; });
             logFn(`🎯 成功检索到歌手 [${keyword}] 的 ${lxSongsToImport.length} 首歌曲`);
@@ -154,7 +165,7 @@ export async function searchLxMusicSongs(cmdType: string, platform: string, keyw
             } catch(e) {}
         }
 
-        if (!board) { logFn(`⚠️ 未在任何平台匹配到排行榜 "${kw}"`); return []; }
+        if (!board) { logFn(`⚠️ 未在任何平台匹配到排行榜 "${kw}"`); return { songs: [], collectionName: "" }; }
 
         logFn(`🎯 命中排行榜: [${platMap[usedPlat]||usedPlat}] ${board.name}，正在拉取歌曲...`);
 
@@ -214,7 +225,7 @@ export async function searchLxMusicSongs(cmdType: string, platform: string, keyw
                 const sdata = await sres.json();
                 raw = (sdata?.data?.list || []).slice(0, 20);
 
-                if (raw.length === 0) { logFn(`⚠️ 未搜到相关结果，已熔断`); return []; }
+                if (raw.length === 0) { logFn(`⚠️ 未搜到相关结果，已熔断`); return { songs: [], collectionName: "" }; }
 
                 // 开始执行本地智能清洗
                 const albumCounts: Record<string, number> = {};
@@ -248,4 +259,78 @@ export async function searchLxMusicSongs(cmdType: string, platform: string, keyw
 
     // 👇 修改 6：把提取到的 collectionName 和歌曲列表捆绑在一起，打包返回！
     return { songs: lxSongsToImport, collectionName };
+}
+
+// ==========================================
+// 🌟 多平台聚合入口：LXMusic 默认搜索平台可多选
+// 适配方式：逐个平台构造 source_id 请求参数/URL，结果按 (平台 + ID + 歌名 + 歌手) 去重合并
+// ==========================================
+export async function searchLxMusicSongs(
+    cmdType: string,
+    platforms: string | string[],
+    keyword: string,
+    strategy: string,
+    targetQuality: string,
+    logFn: (msg: string) => void
+): Promise<{ songs: any[], collectionName: string } | null> {
+    const platMap: Record<string, string> = { wy: '网易云', tx: 'QQ音乐', kg: '酷狗', kw: '酷我', mg: '咪咕' };
+    const platList = normalizeLxPlatforms(platforms);
+
+    if (platList.length === 0) {
+        logFn('⚠️ 未配置任何 LXMusic 搜索平台，已熔断');
+        return null;
+    }
+
+    // 单平台：保持原有行为不变（日志格式、collectionName 均不额外加工）
+    if (platList.length === 1) {
+        return searchLxMusicOnPlatform(cmdType, platList[0], keyword, strategy, targetQuality, logFn);
+    }
+
+    logFn(`🔀 多平台检索启动，共 ${platList.length} 个平台: ${platList.map(p => platMap[p] || p).join('、')}`);
+
+    const allSongs: any[] = [];
+    const collectionNames: string[] = [];
+
+    // 🌟 搜索 URL 适配：每个平台单独发起请求（source_id 为单值，符合 LXMusic 插件 API 约定）
+    for (const plat of platList) {
+        try {
+            const res = await searchLxMusicOnPlatform(cmdType, plat, keyword, strategy, targetQuality, logFn);
+            if (!res || !Array.isArray(res.songs)) continue;
+            if (res.songs.length > 0) {
+                logFn(`📦 [${platMap[plat] || plat}] 贡献 ${res.songs.length} 首歌曲`);
+                allSongs.push(...res.songs);
+            }
+            if (res.collectionName) {
+                collectionNames.push(`${platMap[plat] || plat}·${res.collectionName}`);
+            }
+        } catch (e) {
+            logFn(`⚠️ [${platMap[plat] || plat}] 检索失败，继续下一个平台: ${e}`);
+        }
+    }
+
+    if (allSongs.length === 0) {
+        logFn('⚠️ 所有平台均未检索到结果，已熔断');
+        return null;
+    }
+
+    // 跨平台去重：按用户配置顺序保留首次命中（配置靠前的平台优先）
+    const seen: Record<string, boolean> = {};
+    const mergedSongs = allSongs.filter(song => {
+        const key = [
+            song.source_id || song.source || song.platform || '',
+            song.id || song.vid || '',
+            song.name || song.songName || '',
+            song.singer || song.artist || ''
+        ].join('|');
+        if (seen[key]) return false;
+        seen[key] = true;
+        return true;
+    });
+
+    if (mergedSongs.length < allSongs.length) {
+        logFn(`🧹 跨平台去重: ${allSongs.length} → ${mergedSongs.length} 首`);
+    }
+    logFn(`🎉 多平台合并完成，共 ${mergedSongs.length} 首歌曲`);
+
+    return { songs: mergedSongs, collectionName: collectionNames.join(' / ') };
 }

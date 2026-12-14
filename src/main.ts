@@ -1116,34 +1116,47 @@ async function handleVoiceCommand(cmdType: string, engine: string, nodeName: str
 
     // === LXMusic 处理分支 ===
     if (engine === 'lxmusic') {
-        let actualPlatform = nodeName;
+        // 🌟 默认搜索平台支持多选：统一以数组传递；语音显式指定平台时仍保持单平台
+        let actualPlatforms: string[] = [nodeName];
         let actualQuality = quality || '320k';
         let actualStrategy = strategy || 'first';
 
         if (parsedPlatform) {
-            actualPlatform = parsedPlatform;
-            pushDebugLog(`🎯 语音平台词命中: [${PLAT_MAP[actualPlatform] || actualPlatform}]，覆盖节点配置`);
+            actualPlatforms = [parsedPlatform];
+            pushDebugLog(`🎯 语音平台词命中: [${PLAT_MAP[parsedPlatform] || parsedPlatform}]，覆盖默认平台列表`);
         } else if (nodeName === 'default') {
             try {
                 const cfgRaw = await songloft.storage.get('lxmusic_config');
                 const cfg = typeof cfgRaw === 'string' ? JSON.parse(cfgRaw) : (cfgRaw || {});
                 const settings = cfg.settings || {};
 
-                actualPlatform = String(settings.default_platform || 'wy');
+                // 优先读新版 default_platforms(数组)，兼容旧版 default_platform(单值)
+                const saved = settings.default_platforms;
+                if (Array.isArray(saved) && saved.length > 0) {
+                    actualPlatforms = saved.map((p: any) => String(p).trim()).filter(Boolean);
+                } else if (typeof saved === 'string' && saved.trim()) {
+                    actualPlatforms = [saved.trim()];
+                } else if (settings.default_platform) {
+                    actualPlatforms = [String(settings.default_platform)];
+                } else {
+                    actualPlatforms = ['wy'];
+                }
+                if (actualPlatforms.length === 0) actualPlatforms = ['wy'];
                 actualQuality = String(settings.default_quality || '320k');
                 actualStrategy = String(settings.default_strategy || 'first');
             } catch (e) {
-                actualPlatform = 'wy';
+                actualPlatforms = ['wy'];
                 actualQuality = '320k';
                 actualStrategy = 'first';
             }
 
             const stratMap: Record<string, string> = { first: '默认首个', random: '随机抽取', play_count: '热度优先', total: '数量优先' };
-            pushDebugLog(`⚙️ 触发全局默认策略: 平台[${PLAT_MAP[actualPlatform] || actualPlatform}], 音质[${actualQuality}], 策略[${stratMap[actualStrategy] || actualStrategy}]`);
+            const platDesc = actualPlatforms.map(p => PLAT_MAP[p] || p).join('、');
+            pushDebugLog(`⚙️ 触发全局默认策略: 平台[${platDesc}]${actualPlatforms.length > 1 ? ' (多选合并)' : ''}, 音质[${actualQuality}], 策略[${stratMap[actualStrategy] || actualStrategy}]`);
         }
 
         try {
-            const searchRes = await searchLxMusicSongs(cmdType, actualPlatform, rawKeyword, actualStrategy, actualQuality, pushDebugLog);
+            const searchRes = await searchLxMusicSongs(cmdType, actualPlatforms, rawKeyword, actualStrategy, actualQuality, pushDebugLog);
 
             if (searchRes === null || searchRes.songs.length === 0) {
                 await playFailedSound(accountId, deviceId);

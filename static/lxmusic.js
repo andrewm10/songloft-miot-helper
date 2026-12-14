@@ -230,35 +230,57 @@
       await apiPost('/store', { key: 'lxmusic_config', value: JSON.stringify(cfg) });
   }
 
+  // 🌟 兼容旧版单平台配置(default_platform) 与新版多选配置(default_platforms)
+  function readLxDefaultPlatforms(settings) {
+      const vals = settings.default_platforms;
+      if (Array.isArray(vals)) return vals.map(v => String(v).trim()).filter(Boolean);
+      if (typeof vals === 'string' && vals.trim()) return [vals.trim()];
+      if (settings.default_platform) return [String(settings.default_platform)];
+      return ['wy'];
+  }
+
   async function initGlobalPreferences() {
-      const pPlatform = document.getElementById('lx-def-platform');
+      const pPlatforms = document.getElementById('lx-def-platforms');
       const pQuality = document.getElementById('lx-def-quality');
       const pStrategy = document.getElementById('lx-def-strategy');
-      if (!pPlatform || !pQuality || !pStrategy) return;
+      if (!pPlatforms || !pQuality || !pStrategy) return;
+
+      const boxes = Array.from(pPlatforms.querySelectorAll('input[data-platform]'));
+      const selectedPlatforms = () => boxes.filter(el => el.checked).map(el => el.dataset.platform);
 
       // 1. 初始化时拉取一次聚合配置并渲染
       const cfg = await getLxMusicConfig();
       if (!cfg.settings) cfg.settings = {};
 
-      pPlatform.value = cfg.settings.default_platform || 'wy';
+      const saved = readLxDefaultPlatforms(cfg.settings);
+      boxes.forEach(el => { el.checked = saved.includes(el.dataset.platform); });
       pQuality.value = cfg.settings.default_quality || '320k';
       pStrategy.value = cfg.settings.default_strategy || 'first';
 
-      // 2. 任何下拉框改动，都更新聚合配置并保存
+      // 2. 任何选项改动，都更新聚合配置并保存
       const updateAndSave = async () => {
           const currentCfg = await getLxMusicConfig();
           if (!currentCfg.settings) currentCfg.settings = {};
 
-          currentCfg.settings.default_platform = pPlatform.value;
+          const platforms = selectedPlatforms();
+          currentCfg.settings.default_platforms = platforms;
+          // 同步旧字段，便于旧版本/其他消费者继续读取首个平台
+          currentCfg.settings.default_platform = platforms[0] || 'wy';
           currentCfg.settings.default_quality = pQuality.value;
           currentCfg.settings.default_strategy = pStrategy.value;
 
           await saveLxMusicConfig(currentCfg);
+          console.log('[LXMusic] 默认搜索平台已保存:', platforms.length ? platforms.join(', ') : '（未选，运行时回退 wy）');
       };
 
-      pPlatform.addEventListener('change', updateAndSave);
+      boxes.forEach(el => el.addEventListener('change', updateAndSave));
       pQuality.addEventListener('change', updateAndSave);
       pStrategy.addEventListener('change', updateAndSave);
+
+      const allBtn = document.getElementById('lx-def-platforms-all');
+      const noneBtn = document.getElementById('lx-def-platforms-none');
+      if (allBtn) allBtn.addEventListener('click', async () => { boxes.forEach(el => { el.checked = true; }); await updateAndSave(); });
+      if (noneBtn) noneBtn.addEventListener('click', async () => { boxes.forEach(el => { el.checked = false; }); await updateAndSave(); });
   }
 
   // ==========================================
