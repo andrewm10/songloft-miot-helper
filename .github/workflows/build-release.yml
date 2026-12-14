@@ -1,5 +1,8 @@
 name: Build & Release Plugin
 
+# 每次运行都从上游最新代码出发，自动应用 patches/ 下的定制补丁，再构建发布。
+# 上游更新后：在 Actions 页面点 "Run workflow" 即可产出新版插件。
+
 on:
   push:
     branches: [main, master]
@@ -8,12 +11,49 @@ on:
 permissions:
   contents: write
 
+env:
+  UPSTREAM_REPO: https://github.com/birdstudy-nj/songloft-miot-helper.git
+  PATCH_PATH: patches/lxmusic-multiselect.patch
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout
+      - name: Checkout fork
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Save custom patch
+        run: |
+          set -euo pipefail
+          if [ ! -f "$PATCH_PATH" ]; then
+            echo "::error::缺少补丁文件 $PATCH_PATH，请先上传到仓库"
+            exit 1
+          fi
+          cp "$PATCH_PATH" /tmp/custom.patch
+          echo "已保存定制补丁: $PATCH_PATH"
+
+      - name: Sync upstream and apply patch
+        id: sync
+        run: |
+          set -euo pipefail
+          git remote add upstream "$UPSTREAM_REPO" 2>/dev/null || git remote set-url upstream "$UPSTREAM_REPO"
+          git fetch upstream main
+          UPSTREAM_SHA=$(git rev-parse upstream/main)
+          echo "上游版本: ${UPSTREAM_SHA::7}"
+          echo "upstream_sha=$UPSTREAM_SHA" >> "$GITHUB_OUTPUT"
+
+          git reset --hard upstream/main
+          if git apply --3way /tmp/custom.patch; then
+            echo "补丁已通过三方合并应用"
+          else
+            git reset --hard upstream/main
+            git apply /tmp/custom.patch
+            echo "补丁已直接应用"
+          fi
+          echo "--- 改动文件 ---"
+          git status --short
 
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -53,10 +93,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           ZIP: ${{ steps.artifact.outputs.path }}
           VERSION: ${{ steps.version.outputs.version }}
+          UPSTREAM_SHA: ${{ steps.sync.outputs.upstream_sha }}
         run: |
           set -euo pipefail
           TAG="v${VERSION}"
-          NOTES="自动构建：$(date -u +'%Y-%m-%d %H:%M:%S UTC') | commit ${GITHUB_SHA::7}"
+          NOTES="自动构建：$(date -u +'%Y-%m-%d %H:%M:%S UTC') | 上游 ${UPSTREAM_SHA:0:7} | 触发 ${GITHUB_SHA:0:7}"
           if gh release view "$TAG" >/dev/null 2>&1; then
             echo "Release $TAG 已存在，更新附件"
             gh release upload "$TAG" "$ZIP" --clobber
